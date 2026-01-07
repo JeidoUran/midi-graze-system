@@ -107,16 +107,52 @@ Hooks.on("midi-qol.DamageRollComplete", (workflow) => {
   }
 });
 
+function _roundDamage(n) {
+  // Ton exemple 5 -> 2 : on floor
+  return Math.floor(n);
+}
+
 Hooks.on("dnd5e.calculateDamage", (actor, damages, options) => {
   if (!_state.activeWorkflowId) return true;
+
   const auid = actor?.uuid;
   if (!auid || !_state.grazeActorUuids.has(auid)) return true;
+
   const mult = Number(game.settings.get(MOD, "grazeMultiplier")) ?? 0.5;
+  if (!Number.isFinite(mult) || mult === 1) return true;
+
+  options ??= {};
+  options._graze ??= {};
+  // évite double-application si plusieurs passes
+  if (options._graze.applied) return true;
+  options._graze.applied = true;
+
+  let sum = 0;
+
+  for (const d of damages ?? []) {
+    if (!d) continue;
+
+    // Selon le pipeline, c'est amount OU value
+    if (typeof d.amount === "number") {
+      d.amount = _roundDamage(d.amount * mult);
+      sum += d.amount;
+    } else if (typeof d.value === "number") {
+      d.value = _roundDamage(d.value * mult);
+      sum += d.value;
+    }
+  }
+
+  // Aligne les totaux MidiQOL si présents
   options.midi ??= {};
-  options.midi.saveMultiplier = (options.midi.saveMultiplier ?? 1) * mult;
+  if (Number.isFinite(sum) && sum >= 0) {
+    if (typeof options.midi.amount === "number") options.midi.amount = sum;
+    if (typeof options.midi.totalDamage === "number") options.midi.totalDamage = sum;
+  }
   options.midi.graze = true;
+
   return true;
 });
+
 
 Hooks.on("midi-qol.RollComplete", () => {
   _state.activeWorkflowId = null;
